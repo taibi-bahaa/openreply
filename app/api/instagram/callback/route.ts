@@ -43,17 +43,15 @@ export async function GET(request: NextRequest) {
 
   try {
     const redirectUri = `${baseUrl}/api/instagram/callback`;
-    const { accessToken: shortLivedToken } = await exchangeCodeForToken(
-      code,
-      redirectUri
-    );
+    const exchanged = await exchangeCodeForToken(code, redirectUri);
     const { accessToken: longLivedToken, expiresIn } =
-      await getLongLivedToken(shortLivedToken);
+      exchanged.isSystemUserToken
+        ? { accessToken: exchanged.accessToken, expiresIn: null }
+        : await getLongLivedToken(exchanged.accessToken);
     const userInfo = await getUserInfo(longLivedToken);
     // Webhooks and the messaging API key off the professional account ID
-    // (user_id), not the app-scoped `id`. Store user_id so comment webhooks
-    // can be matched back to this account. Fall back to id if user_id is
-    // ever absent.
+    // (user_id on graph.instagram.com, id on graph.facebook.com). Store that
+    // so comment/DM webhooks match back to this account.
     const instagramId = userInfo.user_id ?? userInfo.id;
     const connection = await canConnectInstagramAccount({
       workspaceId: state.workspaceId,
@@ -67,7 +65,8 @@ export async function GET(request: NextRequest) {
     }
 
     const encryptedToken = encryptToken(longLivedToken);
-    const tokenExpiresAt = new Date(Date.now() + expiresIn * 1000);
+    const tokenExpiresAt =
+      expiresIn !== null ? new Date(Date.now() + expiresIn * 1000) : null;
 
     let webhookSubscribed = false;
     try {

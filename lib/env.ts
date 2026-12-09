@@ -50,6 +50,15 @@ export function getMetaGraphApiVersion(): string {
   return process.env.META_GRAPH_API_VERSION ?? "v25.0";
 }
 
+export function getInstagramLoginConfigId(): string | null {
+  const value = process.env.INSTAGRAM_LOGIN_CONFIG_ID?.trim();
+  return value ? value : null;
+}
+
+export function isUnifiedInstagramLogin(): boolean {
+  return Boolean(getInstagramLoginConfigId());
+}
+
 const YOUTUBE_OAUTH_ENV = [
   "GOOGLE_CLIENT_ID",
   "GOOGLE_CLIENT_SECRET",

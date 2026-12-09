@@ -5,19 +5,33 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "crypto";
-import { getEncryptionKeyHex, requireEnv } from "@/lib/env";
+import {
+  getEncryptionKeyHex,
+  getInstagramLoginConfigId,
+  getMetaGraphApiVersion,
+  isUnifiedInstagramLogin,
+  requireEnv,
+} from "@/lib/env";
 
-// Instagram API with Instagram Login authorizes on www.instagram.com. The old
-// api.instagram.com/oauth/authorize host belonged to the retired Basic Display
-// API and now 404s ("Sorry, this page isn't available"), which looks like a bad
-// link rather than a wrong endpoint. The token exchange below still lives on
-// api.instagram.com — only the authorize hop moved.
+// Legacy Instagram API with Instagram Login authorizes on www.instagram.com and
+// exchanges on api.instagram.com. Newer Meta apps use Instagram API with
+// Unified Login (Facebook Login for Business with a `config_id`), which
+// authorizes on www.facebook.com/dialog/oauth and exchanges on
+// graph.facebook.com/{version}/oauth/access_token for a non-expiring
+// Business Integration System User Access Token (SUAT).
 const INSTAGRAM_OAUTH_URL = "https://www.instagram.com/oauth/authorize";
 const INSTAGRAM_TOKEN_URL = "https://api.instagram.com/oauth/access_token";
+const FACEBOOK_UNIFIED_OAUTH_URL = "https://www.facebook.com/dialog/oauth";
 const ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 16;
 const AUTH_TAG_LENGTH = 16;
 const STATE_MAX_AGE_MS = 10 * 60 * 1000;
+
+export function isFacebookGraphToken(accessToken?: string): boolean {
+  if (accessToken?.startsWith("EAA")) return true;
+  if (accessToken?.startsWith("IG")) return false;
+  return isUnifiedInstagramLogin();
+}
 
 interface OAuthStatePayload {
   workspaceId: string;
@@ -75,6 +89,21 @@ export function verifyOAuthState(state: string | null): OAuthStatePayload | null
 }
 
 export function getAuthorizationUrl(redirectUri: string, state: string): string {
+  const configId = getInstagramLoginConfigId();
+  if (configId) {
+    const params = new URLSearchParams({
+      client_id: requireEnv("INSTAGRAM_APP_ID"),
+      config_id: configId,
+      override_default_response_type: "true",
+      redirect_uri: redirectUri,
+      response_type: "code",
+      state,
+      prompt: "login",
+    });
+
+    return `${FACEBOOK_UNIFIED_OAUTH_URL}?${params.toString()}`;
+  }
+
   const params = new URLSearchParams({
     client_id: requireEnv("INSTAGRAM_APP_ID"),
     redirect_uri: redirectUri,
@@ -90,7 +119,37 @@ export function getAuthorizationUrl(redirectUri: string, state: string): string 
 export async function exchangeCodeForToken(
   code: string,
   redirectUri: string
-): Promise<{ accessToken: string; userId: string }> {
+): Promise<{ accessToken: string; userId?: string; isSystemUserToken?: boolean }> {
+  if (isUnifiedInstagramLogin()) {
+    const url = new URL(
+      `https://graph.facebook.com/${getMetaGraphApiVersion()}/oauth/access_token`
+    );
+    url.searchParams.set("client_id", requireEnv("INSTAGRAM_APP_ID"));
+    url.searchParams.set("client_secret", requireEnv("INSTAGRAM_APP_SECRET"));
+    url.searchParams.set("redirect_uri", redirectUri);
+    url.searchParams.set("code", code);
+
+    const response = await fetch(url.toString(), { method: "GET" });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(
+        `Unified Login token exchange failed: ${
+          error?.error?.message || error?.error_message || JSON.stringify(error)
+        }`
+      );
+    }
+
+    const data = await response.json();
+    if (!data?.access_token) {
+      throw new Error("Unified Login token exchange returned no access_token");
+    }
+
+    return {
+      accessToken: data.access_token,
+      isSystemUserToken: true,
+    };
+  }
+
   const body = new URLSearchParams({
     client_id: requireEnv("INSTAGRAM_APP_ID"),
     client_secret: requireEnv("INSTAGRAM_APP_SECRET"),
@@ -116,6 +175,7 @@ export async function exchangeCodeForToken(
   return {
     accessToken: data.access_token,
     userId: String(data.user_id),
+    isSystemUserToken: false,
   };
 }
 
