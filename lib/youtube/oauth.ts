@@ -1,11 +1,74 @@
 import { requireEnv } from "@/lib/env";
 import { encryptToken, decryptToken, createOAuthState, verifyOAuthState } from "@/lib/meta/oauth";
+import { prisma } from "@/lib/db/client";
 
 // Re-export shared OAuth utilities
 export { encryptToken, decryptToken, createOAuthState, verifyOAuthState };
 
 const GOOGLE_OAUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+const TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000;
+
+export interface YouTubeTokenAccount {
+  id: string;
+  accessToken: string;
+  refreshToken: string;
+  tokenExpiresAt: Date | null;
+}
+
+export interface GetValidTokenOptions {
+  forceRefresh?: boolean;
+  persistToken?: (accountId: string, encryptedAccessToken: string, expiresAt: Date) => Promise<void>;
+}
+
+/**
+ * Returns a valid plaintext Google OAuth access token for a connected YouTubeAccount.
+ * Decrypts the stored AES-256-GCM token and transparently refreshes + persists it
+ * when expired, within 5 minutes of expiry, or when `forceRefresh` is requested.
+ */
+export async function getValidYouTubeAccessToken(
+  account: YouTubeTokenAccount,
+  options: GetValidTokenOptions = {}
+): Promise<string> {
+  const needsRefresh =
+    options.forceRefresh === true ||
+    !account.tokenExpiresAt ||
+    account.tokenExpiresAt.getTime() - Date.now() <= TOKEN_REFRESH_BUFFER_MS;
+
+  if (!needsRefresh) {
+    return decryptToken(account.accessToken);
+  }
+
+  if (!account.refreshToken) {
+    if (!options.forceRefresh) {
+      return decryptToken(account.accessToken);
+    }
+    throw new Error("YouTube refresh token is missing; please reconnect the channel.");
+  }
+
+  const plainRefresh = decryptToken(account.refreshToken);
+  const { accessToken, expiresIn } = await refreshGoogleToken(plainRefresh);
+  const encryptedAccessToken = encryptToken(accessToken);
+  const newExpiry = new Date(Date.now() + expiresIn * 1000);
+
+  if (options.persistToken) {
+    await options.persistToken(account.id, encryptedAccessToken, newExpiry);
+  } else {
+    await prisma.youTubeAccount.update({
+      where: { id: account.id },
+      data: {
+        accessToken: encryptedAccessToken,
+        tokenExpiresAt: newExpiry,
+      },
+    });
+  }
+
+  // Keep the caller's in-memory snapshot in sync across sequential API calls.
+  account.accessToken = encryptedAccessToken;
+  account.tokenExpiresAt = newExpiry;
+
+  return accessToken;
+}
 
 export function getGoogleAuthorizationUrl(redirectUri: string, state: string): string {
   const params = new URLSearchParams({

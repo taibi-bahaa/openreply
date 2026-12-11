@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import type { AccountOption } from "@/components/account-select";
 import { InstagramConnectNotice } from "@/components/instagram-connect-notice";
+import { YouTubeConnectNotice } from "@/components/youtube/yt-connect-notice";
 
 interface SettingsData {
   workspace: {
@@ -22,6 +23,16 @@ interface SettingsData {
       webhookSubscribed: boolean;
     }
   >;
+  youtubeAccounts?: Array<{
+    id: string;
+    channelId: string;
+    title: string;
+    customUrl: string | null;
+    thumbnailUrl: string | null;
+    subscriberCount: number;
+    videoCount: number;
+    connectedAt: string;
+  }>;
 }
 
 interface WorkspaceMembersData {
@@ -88,6 +99,24 @@ export default function SettingsPage() {
     window.location.reload();
   }
 
+  async function disconnectYouTube(youtubeAccountId: string) {
+    if (
+      !confirm(
+        "Disconnect YouTube channel? Automated comment replies for this channel will stop."
+      )
+    ) {
+      return;
+    }
+
+    setBusy(`disconnect-yt:${youtubeAccountId}`);
+    await fetch("/api/youtube/disconnect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ youtubeAccountId }),
+    });
+    window.location.reload();
+  }
+
   async function inviteMember(event: React.FormEvent) {
     event.preventDefault();
     setMemberError(null);
@@ -123,17 +152,19 @@ export default function SettingsPage() {
   }
 
   const accounts = data?.instagramAccounts ?? [];
+  const youtubeAccounts = data?.youtubeAccounts ?? [];
   const canManageMembers =
     membersData?.currentUserRole === "OWNER" ||
     membersData?.currentUserRole === "ADMIN";
 
   return (
     <div className="max-w-2xl mx-auto space-y-8">
-      {/* Surfaces the ?instagram= code the OAuth routes redirect back with.
+      {/* Surfaces the ?instagram= and ?youtube= codes the OAuth routes redirect back with.
           Needs a Suspense boundary: useSearchParams in a prerendered client
           page fails the production build without one. */}
       <Suspense fallback={null}>
         <InstagramConnectNotice />
+        <YouTubeConnectNotice />
       </Suspense>
 
       <section className="panel rounded p-4 sm:p-6">
@@ -214,6 +245,81 @@ export default function SettingsPage() {
             className="px-4 py-2 rounded text-sm font-medium transition-colors bg-accent text-white hover:bg-accent-hover"
           >
             {accounts.length > 0 ? "Connect another account" : "Connect Instagram"}
+          </a>
+        </div>
+      </section>
+
+      <section className="panel rounded p-4 sm:p-6">
+        <h2 className="text-base font-semibold mb-6">YouTube Connection</h2>
+
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-3 py-3 border-b border-border">
+            <div>
+              <p className="text-sm font-medium text-foreground">Status</p>
+              <p className="text-xs text-muted mt-0.5">
+                YouTube comment polling and automated public replies depend on
+                this OAuth connection.
+              </p>
+            </div>
+            <span
+              className={`px-3 py-1.5 rounded-full text-xs font-medium ${
+                youtubeAccounts.length > 0
+                  ? "bg-success/10 text-success"
+                  : "bg-warning/10 text-warning"
+              }`}
+            >
+              {youtubeAccounts.length > 0 ? "Connected" : "Not connected"}
+            </span>
+          </div>
+
+          <div className="space-y-3 py-3">
+            {youtubeAccounts.length === 0 && (
+              <p className="text-sm text-muted">
+                Connect a YouTube channel to automate comment replies and track
+                video link clicks.
+              </p>
+            )}
+            {youtubeAccounts.map((channel) => (
+              <div
+                key={channel.id}
+                className="flex flex-col gap-3 rounded border border-border bg-surface/70 p-4 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div>
+                  <p className="text-sm font-semibold text-foreground">
+                    {channel.title}{" "}
+                    {channel.customUrl ? (
+                      <span className="font-normal text-muted">
+                        ({channel.customUrl})
+                      </span>
+                    ) : null}
+                  </p>
+                  <p className="mt-1 text-xs text-muted">
+                    {channel.subscriberCount.toLocaleString()} subscribers ·{" "}
+                    {channel.videoCount.toLocaleString()} videos · Polling active
+                  </p>
+                </div>
+                <button
+                  onClick={() => disconnectYouTube(channel.id)}
+                  disabled={busy === `disconnect-yt:${channel.id}`}
+                  className="inline-flex items-center justify-center rounded border border-error/20 px-4 py-2 text-sm font-medium text-error transition-all hover:border-error/40 hover:bg-error/10 disabled:opacity-50"
+                >
+                  {busy === `disconnect-yt:${channel.id}`
+                    ? "Disconnecting..."
+                    : "Disconnect"}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-6 pt-4 border-t border-border flex gap-3">
+          <a
+            href="/api/youtube/connect"
+            className="px-4 py-2 rounded text-sm font-medium transition-colors bg-accent text-white hover:bg-accent-hover"
+          >
+            {youtubeAccounts.length > 0
+              ? "Connect another channel"
+              : "Connect YouTube Channel"}
           </a>
         </div>
       </section>

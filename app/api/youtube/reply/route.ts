@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/client";
 import { getCurrentWorkspaceId } from "@/lib/auth";
-import { decryptToken } from "@/lib/youtube/oauth";
-import { postCommentReply } from "@/lib/youtube/client";
+import { getValidYouTubeAccessToken } from "@/lib/youtube/oauth";
+import { postCommentReply, TokenExpiredError } from "@/lib/youtube/client";
 
 export async function POST(request: NextRequest) {
   try {
@@ -26,9 +26,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Account not found or access denied" }, { status: 404 });
     }
 
-    const decryptedToken = decryptToken(account.accessToken);
-
-    const { id: replyId } = await postCommentReply(decryptedToken, commentId, replyText);
+    let accessToken = await getValidYouTubeAccessToken(account);
+    let replyResult;
+    try {
+      replyResult = await postCommentReply(accessToken, commentId, replyText);
+    } catch (error) {
+      if (error instanceof TokenExpiredError) {
+        accessToken = await getValidYouTubeAccessToken(account, { forceRefresh: true });
+        replyResult = await postCommentReply(accessToken, commentId, replyText);
+      } else {
+        throw error;
+      }
+    }
+    const { id: replyId } = replyResult;
 
     await prisma.youTubeCommentLog.create({
       data: {

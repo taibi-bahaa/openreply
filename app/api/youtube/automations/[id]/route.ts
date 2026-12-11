@@ -56,9 +56,35 @@ export async function PATCH(
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
 
+    const allowedData: Record<string, unknown> = {};
+    const allowedKeys = [
+      "name",
+      "goal",
+      "videoId",
+      "videoTitle",
+      "videoThumbnail",
+      "matchAnyVideo",
+      "keywords",
+      "matchAnyWord",
+      "wholeWordMatch",
+      "replyMode",
+      "replyTemplates",
+      "aiPrompt",
+      "aiModel",
+      "requireSubscribe",
+      "notSubscribedReply",
+      "isActive",
+    ] as const;
+
+    for (const key of allowedKeys) {
+      if (key in body) {
+        allowedData[key] = body[key];
+      }
+    }
+
     const updated = await prisma.youTubeAutomation.update({
       where: { id },
-      data: body,
+      data: allowedData,
     });
 
     return NextResponse.json(updated);

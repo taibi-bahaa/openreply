@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/client";
-import { decryptToken } from "@/lib/youtube/oauth";
-import { getChannelInfo, getChannelVideos } from "@/lib/youtube/client";
+import { getValidYouTubeAccessToken } from "@/lib/youtube/oauth";
+import { getChannelInfo, getChannelVideos, TokenExpiredError } from "@/lib/youtube/client";
 
 export async function POST(request: NextRequest) {
   const authHeader = request.headers.get("authorization");
@@ -21,8 +21,28 @@ export async function POST(request: NextRequest) {
 
     for (const account of accounts) {
       try {
-        const token = decryptToken(account.accessToken);
-        const channelInfo = await getChannelInfo(token);
+        let token = await getValidYouTubeAccessToken(account);
+        let channelInfo;
+        try {
+          channelInfo = await getChannelInfo(token);
+        } catch (err) {
+          if (err instanceof TokenExpiredError) {
+            token = await getValidYouTubeAccessToken(account, { forceRefresh: true });
+            channelInfo = await getChannelInfo(token);
+          } else {
+            throw err;
+          }
+        }
+        await prisma.youTubeAccount.update({
+          where: { id: account.id },
+          data: {
+            title: channelInfo.title,
+            customUrl: channelInfo.customUrl,
+            thumbnailUrl: channelInfo.thumbnailUrl,
+            subscriberCount: channelInfo.subscriberCount,
+            videoCount: channelInfo.videoCount,
+          },
+        });
 
         await prisma.youTubeSubscriberSnapshot.upsert({
           where: {

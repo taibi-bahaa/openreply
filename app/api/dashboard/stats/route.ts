@@ -151,7 +151,17 @@ export async function GET(request: NextRequest) {
     }),
     prisma.youTubeAccount.findMany({
       where: { workspaceId },
-      select: { id: true, channelId: true, title: true }
+      orderBy: { connectedAt: "desc" },
+      select: {
+        id: true,
+        channelId: true,
+        title: true,
+        customUrl: true,
+        thumbnailUrl: true,
+        subscriberCount: true,
+        videoCount: true,
+        connectedAt: true,
+      },
     }),
     prisma.youTubeAutomation.count({
       where: { workspaceId, isActive: true }

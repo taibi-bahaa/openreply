@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/client";
 import { getCurrentWorkspaceId } from "@/lib/auth";
-import { decryptToken } from "@/lib/youtube/oauth";
-import { getChannelVideos } from "@/lib/youtube/client";
+import { getValidYouTubeAccessToken } from "@/lib/youtube/oauth";
+import { getChannelVideos, TokenExpiredError } from "@/lib/youtube/client";
 
 export async function GET(request: NextRequest) {
   try {
@@ -27,8 +27,19 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Account not found or access denied" }, { status: 404 });
     }
 
-    const decryptedToken = decryptToken(account.accessToken);
-    const { videos, nextPageToken } = await getChannelVideos(decryptedToken, account.channelId, 25, pageToken);
+    let accessToken = await getValidYouTubeAccessToken(account);
+    let videosResult;
+    try {
+      videosResult = await getChannelVideos(accessToken, account.channelId, 25, pageToken);
+    } catch (error) {
+      if (error instanceof TokenExpiredError) {
+        accessToken = await getValidYouTubeAccessToken(account, { forceRefresh: true });
+        videosResult = await getChannelVideos(accessToken, account.channelId, 25, pageToken);
+      } else {
+        throw error;
+      }
+    }
+    const { videos, nextPageToken } = videosResult;
 
     // Upsert video stats
     for (const video of videos) {
